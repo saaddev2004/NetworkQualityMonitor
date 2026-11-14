@@ -50,46 +50,90 @@ export default function App() {
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   };
 
+  const inFlightTargetsPromiseRef = useRef(null);
+
   // Fetch targets from backend REST API (GET /api/v1/targets)
-  const fetchTargets = useCallback(async () => {
-    setIsLoadingTargets(true);
-    setTargetsError(null);
-    try {
-      const data = await getTargets();
-      setTargets(data);
-    } catch (err) {
-      console.error('Failed to fetch targets from API:', err);
-      const errMsg = err.response?.data?.error?.message 
-        || (err.code === 'ERR_NETWORK' 
-          ? 'Unable to connect to backend API server (http://localhost:5000). Please ensure the backend is running.' 
-          : err.message)
-        || 'Failed to fetch targets from backend API';
-      setTargetsError(errMsg);
-      setTargets([]);
-    } finally {
-      setIsLoadingTargets(false);
+  const fetchTargets = useCallback(async (silent = false) => {
+    if (inFlightTargetsPromiseRef.current) {
+      return inFlightTargetsPromiseRef.current;
     }
+
+    if (!silent) {
+      setIsLoadingTargets(true);
+      setTargetsError(null);
+    }
+
+    const targetsPromise = (async () => {
+      try {
+        const data = await getTargets();
+        setTargets(data);
+        setTargetsError(null);
+        return data;
+      } catch (err) {
+        console.error('Failed to fetch targets from API:', err);
+        const errMsg = err.response?.data?.error?.message 
+          || (err.code === 'ERR_NETWORK' 
+            ? 'Unable to connect to backend API server (http://localhost:5000). Please ensure the backend is running.' 
+            : err.message)
+          || 'Failed to fetch targets from backend API';
+        if (!silent) {
+          setTargetsError(errMsg);
+          setTargets([]);
+        }
+        throw err;
+      } finally {
+        if (!silent) {
+          setIsLoadingTargets(false);
+        }
+        inFlightTargetsPromiseRef.current = null;
+      }
+    })();
+
+    inFlightTargetsPromiseRef.current = targetsPromise;
+    return targetsPromise;
   }, []);
 
+  const inFlightEventsPromiseRef = useRef(null);
+
   // Fetch incident events from backend REST API (GET /api/v1/events)
-  const fetchEvents = useCallback(async () => {
-    setIsLoadingEvents(true);
-    setEventsError(null);
-    try {
-      const data = await getEvents();
-      setEvents(data);
-    } catch (err) {
-      console.error('Failed to fetch events from API:', err);
-      const errMsg = err.response?.data?.error?.message 
-        || (err.code === 'ERR_NETWORK' 
-          ? 'Unable to connect to backend API server (http://localhost:5000). Please ensure the backend is running.' 
-          : err.message)
-        || 'Failed to fetch incident events from backend API';
-      setEventsError(errMsg);
-      setEvents([]);
-    } finally {
-      setIsLoadingEvents(false);
+  const fetchEvents = useCallback(async (silent = false) => {
+    if (inFlightEventsPromiseRef.current) {
+      return inFlightEventsPromiseRef.current;
     }
+
+    if (!silent) {
+      setIsLoadingEvents(true);
+      setEventsError(null);
+    }
+
+    const eventsPromise = (async () => {
+      try {
+        const data = await getEvents();
+        setEvents(data);
+        setEventsError(null);
+        return data;
+      } catch (err) {
+        console.error('Failed to fetch events from API:', err);
+        const errMsg = err.response?.data?.error?.message 
+          || (err.code === 'ERR_NETWORK' 
+            ? 'Unable to connect to backend API server (http://localhost:5000). Please ensure the backend is running.' 
+            : err.message)
+          || 'Failed to fetch incident events from backend API';
+        if (!silent) {
+          setEventsError(errMsg);
+          setEvents([]);
+        }
+        throw err;
+      } finally {
+        if (!silent) {
+          setIsLoadingEvents(false);
+        }
+        inFlightEventsPromiseRef.current = null;
+      }
+    })();
+
+    inFlightEventsPromiseRef.current = eventsPromise;
+    return eventsPromise;
   }, []);
 
   const inFlightSummaryPromiseRef = useRef(null);
@@ -193,16 +237,16 @@ export default function App() {
     return () => clearInterval(telemetryInterval);
   }, [fetchTargets, fetchEvents, fetchDashboardSummary, fetchSystemHealth]);
 
-  // Real dashboard refresh callback for user-triggered refresh button
-  const handleRefreshDashboard = useCallback(async () => {
+  // Real dashboard refresh callback for user-triggered refresh button or auto-polling
+  const handleRefreshDashboard = useCallback(async (silent = false) => {
     const results = await Promise.allSettled([
-      fetchDashboardSummary(false),
-      fetchTargets(),
-      fetchEvents(),
+      fetchDashboardSummary(silent),
+      fetchTargets(silent),
+      fetchEvents(silent),
       fetchSystemHealth(true)
     ]);
     const summaryRes = results[0];
-    if (summaryRes.status === 'rejected') {
+    if (summaryRes.status === 'rejected' && !silent) {
       throw summaryRes.reason;
     }
   }, [fetchDashboardSummary, fetchTargets, fetchEvents, fetchSystemHealth]);

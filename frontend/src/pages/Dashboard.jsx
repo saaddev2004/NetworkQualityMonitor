@@ -29,6 +29,7 @@ export default function Dashboard({
   const [isEventDrawerOpen, setIsEventDrawerOpen] = useState(false);
   const [isTargetDrawerOpen, setIsTargetDrawerOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState(() => new Date());
 
   // Response Time Chart State
   const [selectedTargetId, setSelectedTargetId] = useState(null);
@@ -44,6 +45,9 @@ export default function Dashboard({
 
   // In-flight guard to prevent duplicate concurrent chart fetches
   const inFlightChartPromiseRef = useRef(null);
+
+  // Guard to prevent overlapping refresh cycles (manual or auto-polling)
+  const isRefreshingRef = useRef(false);
 
   // Fetch real monitoring history for the active target and time range
   const fetchChartHistory = useCallback(async (silent = false) => {
@@ -109,21 +113,59 @@ export default function Dashboard({
     }
   }, [activeTargetId, chartTimeRange, fetchChartHistory]);
 
-  // Real dashboard refresh callback for user-triggered refresh button
-  const handleRefresh = async () => {
-    if (isRefreshing || isLoadingSummary || isLoadingChart) return;
-    setIsRefreshing(true);
+  // Core refresh logic supporting both manual and silent background auto-polling
+  const performRefresh = useCallback(async (silent = false) => {
+    // Prevent overlapping if a refresh is already in-progress
+    if (isRefreshingRef.current) {
+      return;
+    }
+
+    isRefreshingRef.current = true;
+    if (!silent) {
+      setIsRefreshing(true);
+    }
+
     try {
       await Promise.allSettled([
-        onRefresh ? onRefresh() : Promise.resolve(),
-        fetchChartHistory(false)
+        onRefresh ? onRefresh(silent) : Promise.resolve(),
+        fetchChartHistory(silent)
       ]);
+      setLastUpdated(new Date());
     } catch (err) {
-      console.error('Failed to refresh dashboard:', err);
+      console.error('Failed to refresh dashboard data:', err);
     } finally {
-      setIsRefreshing(false);
+      isRefreshingRef.current = false;
+      if (!silent) {
+        setIsRefreshing(false);
+      }
     }
+  }, [onRefresh, fetchChartHistory]);
+
+  // Real dashboard refresh callback for user-triggered refresh button
+  const handleRefresh = async () => {
+    if (isRefreshing || isRefreshingRef.current || isLoadingSummary || isLoadingChart) return;
+    await performRefresh(false);
   };
+
+  // Stable ref for performRefresh so the interval does not churn or reset on render
+  const performRefreshRef = useRef(performRefresh);
+  useEffect(() => {
+    performRefreshRef.current = performRefresh;
+  }, [performRefresh]);
+
+  // Automatic 30-second dashboard data polling (auto-refresh)
+  useEffect(() => {
+    const POLLING_INTERVAL_MS = 30000;
+    const intervalId = setInterval(() => {
+      if (performRefreshRef.current) {
+        performRefreshRef.current(true); // silent auto-refresh
+      }
+    }, POLLING_INTERVAL_MS);
+
+    return () => {
+      clearInterval(intervalId);
+    };
+  }, []);
 
   const handleOpenEvent = (event) => {
     setSelectedEvent(event);
@@ -155,6 +197,7 @@ export default function Dashboard({
         isRefreshing={isRefreshing || isLoadingSummary || isLoadingChart}
         onRefresh={handleRefresh}
         onAddTarget={() => setIsTargetDrawerOpen(true)}
+        lastUpdated={lastUpdated}
       />
 
       {/* 2. 6-Tile Infrastructure KPI Grid */}
